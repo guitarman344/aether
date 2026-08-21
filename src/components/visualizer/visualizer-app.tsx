@@ -3,6 +3,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { VisualizerCanvas } from "@/components/visualizer/visualizer-canvas";
 import { ControlDock } from "@/components/visualizer/control-dock";
 import { IdleScreen } from "@/components/visualizer/idle-screen";
+import { VoicePanel } from "@/components/visualizer/voice-panel";
+import { FloatFrame } from "@/components/visualizer/float-frame";
 import { audioEngine, isAudioFile } from "@/lib/visualizer/audio-engine";
 import { MODES, type VizMode } from "@/lib/visualizer/types";
 import { THEMES } from "@/lib/visualizer/themes";
@@ -18,6 +20,7 @@ export function VisualizerApp() {
   const setMode = useVizStore((s) => s.setMode);
   const setThemeId = useVizStore((s) => s.setThemeId);
   const setSensitivity = useVizStore((s) => s.setSensitivity);
+  const setFloating = useVizStore((s) => s.setFloating);
   const dragging = useVizStore((s) => s.dragging);
 
   useEffect(() => {
@@ -31,6 +34,7 @@ export function VisualizerApp() {
         duration: status.duration,
         currentTime: status.currentTime,
         error: status.error,
+        errorCode: status.errorCode,
       });
     });
   }, []);
@@ -82,6 +86,8 @@ export function VisualizerApp() {
         if (!root) return;
         if (document.fullscreenElement) void document.exitFullscreen();
         else void root.requestFullscreen().catch(() => undefined);
+      } else if (e.key === "w" || e.key === "W") {
+        setFloating(!state.floating);
       } else if (e.key === "Escape" && document.fullscreenElement) {
         void document.exitFullscreen();
       } else if (e.key >= "1" && e.key <= "4") {
@@ -99,44 +105,47 @@ export function VisualizerApp() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [setMode, setThemeId, setSensitivity]);
+  }, [setMode, setThemeId, setSensitivity, setFloating]);
 
   return (
     <TooltipProvider delayDuration={250}>
-      <div
-        id="aether-root"
-        className={cn(
-          "relative h-dvh w-full overflow-hidden bg-bg text-fg antialiased",
-          dragging && "ring-2 ring-inset ring-accent/40",
-        )}
-        onPointerDown={() => {
-          void audioEngine.unlock();
-        }}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragging(false);
-          const file = e.dataTransfer.files?.[0];
-          if (file && isAudioFile(file)) {
-            void audioEngine.loadFile(file);
-          }
-        }}
-      >
-        <VisualizerCanvas />
-        <IdleScreen />
-        <ControlDock />
-        {dragging ? (
-          <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-bg/50">
-            <p className="rounded-lg bg-surface px-4 py-2 text-sm text-fg shadow-[var(--shadow-border)]">
-              Drop to listen
-            </p>
-          </div>
-        ) : null}
-      </div>
+      <FloatFrame>
+        <div
+          id="aether-root"
+          className={cn(
+            "relative h-full w-full overflow-hidden bg-bg text-fg antialiased",
+            dragging && "ring-2 ring-inset ring-accent/40",
+          )}
+          onPointerDown={() => {
+            void audioEngine.unlock();
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            const file = e.dataTransfer.files?.[0];
+            if (file && isAudioFile(file)) {
+              void audioEngine.loadFile(file);
+            }
+          }}
+        >
+          <VisualizerCanvas />
+          <IdleScreen />
+          <VoicePanel />
+          <ControlDock />
+          {dragging ? (
+            <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-bg/50">
+              <p className="rounded-lg bg-surface px-4 py-2 text-sm text-fg shadow-[var(--shadow-border)]">
+                Drop to listen
+              </p>
+            </div>
+          ) : null}
+        </div>
+      </FloatFrame>
     </TooltipProvider>
   );
 }

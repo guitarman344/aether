@@ -1,5 +1,14 @@
 import { BAR_COUNT } from "./types";
 import type { AudioSource } from "./types";
+import {
+  BAR_POW,
+  DEFAULT_RATE,
+  FFT_SIZE,
+  USABLE_FRAC,
+  hzToNote,
+} from "./spectrum";
+import { detectF0 } from "./pitch";
+import { MIC_TRACK_CONSTRAINTS, isEmbedded, micBlockedByEmbed } from "./mic-access";
 
 type FreqBuffer = Uint8Array<ArrayBuffer>;
 
@@ -19,7 +28,21 @@ export type EngineSnapshot = {
   mid: number;
   treble: number;
   rms: number;
+  peakHz: number;
+  peakNote: string;
+  cents: number;
+  sampleRate: number;
 };
+
+export type EngineErrorCode =
+  | null
+  | "mic-embed"
+  | "mic-denied"
+  | "mic-missing"
+  | "mic-insecure"
+  | "mic-unsupported"
+  | "mic-timeout"
+  | "generic";
 
 export type EngineStatus = {
   source: AudioSource;
@@ -30,6 +53,7 @@ export type EngineStatus = {
   currentTime: number;
   volume: number;
   error: string | null;
+  errorCode: EngineErrorCode;
   contextState: AudioContextState | "none";
 };
 
@@ -59,6 +83,7 @@ export class AudioEngine {
   private outGain: GainNode | null = null;
   private freqBytes = new Uint8Array(0);
   private timeBytes = new Uint8Array(0);
+  private timeFloat = new Float32Array(0);
   private audioEl: HTMLAudioElement | null = null;
   private mediaSource: MediaElementAudioSourceNode | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
@@ -66,10 +91,13 @@ export class AudioEngine {
   private objectUrl: string | null = null;
   private demoNodes: AudioScheduledSourceNode[] = [];
   private demoCleanup: (() => void) | null = null;
+  private micGain: GainNode | null = null;
+  private keepAlive: MediaStreamAudioDestinationNode | null = null;
   private source: AudioSource = "idle";
   private fileName: string | null = null;
   private volume = 0.85;
   private error: string | null = null;
+  private errorCode: EngineErrorCode = null;
   private pending = false;
   private mutedOutput = false;
   private listeners = new Set<StatusListener>();
@@ -98,6 +126,7 @@ export class AudioEngine {
       currentTime: el ? el.currentTime : 0,
       volume: this.volume,
       error: this.error,
+      errorCode: this.errorCode,
       contextState: this.ctx?.state ?? "none",
     };
   }
@@ -115,7 +144,7 @@ export class AudioEngine {
           .webkitAudioContext;
       this.ctx = new AC({ latencyHint: "interactive" });
       this.analyser = this.ctx.createAnalyser();
-      this.analyser.fftSize = 2048;
+      this.analyser.fftSize = FFT_SIZE;
       this.analyser.smoothingTimeConstant = 0.72;
       this.analyser.minDecibels = -90;
       this.analyser.maxDecibels = -15;
@@ -125,8 +154,11 @@ export class AudioEngine {
       // return silence from getByteFrequencyData.
       this.analyser.connect(this.outGain);
       this.outGain.connect(this.ctx.destination);
+      this.keepAlive = this.ctx.createMediaStreamDestination();
+      this.analyser.connect(this.keepAlive);
       this.freqBytes = new Uint8Array(this.analyser.frequencyBinCount);
       this.timeBytes = new Uint8Array(this.analyser.fftSize);
+      this.timeFloat = new Float32Array(this.analyser.fftSize);
     }
     if (this.ctx.state === "suspended") {
       void this.ctx.resume();
@@ -163,12 +195,137 @@ export class AudioEngine {
     node.connect(this.analyser);
   }
 
+  private fail(code: EngineErrorCode, message: string) {
+    this.pending = false;
+    this.source = "idle";
+    this.errorCode = code;
+    this.error = message;
+    this.emit();
+  }
+
   private stopMic() {
     this.micSource?.disconnect();
     this.micSource = null;
     this.micStream?.getTracks().forEach((t) => t.stop());
     this.micStream = null;
   }
+
+  async startMic(): Promise<void> {
+    this.error = null;
+    this.errorCode = null;
+
+    if (typeof window !== "undefined" && window.isSecureContext === false) {
+      this.fail(
+        "mic-insecure",
+        "Microphone needs a secure page. Open Aether in a new tab, or use a track.",
+      );
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      this.fail(
+        "mic-unsupported",
+        "This browser can't open the microphone. Open a track or play a pulse instead.",
+      );
+      return;
+    }
+
+    if (micBlockedByEmbed()) {
+      this.fail(
+        "mic-embed",
+        "Microphone is blocked in this preview. Open Aether in a new tab to allow it, or play a track.",
+      );
+      return;
+    }
+
+    // Start the permission request in the same click tick — any await
+    // before getUserMedia drops the user gesture and Chrome denies it.
+    const streamPromise = navigator.mediaDevices.getUserMedia({ audio: true });
+
+    this.pending = true;
+    this.emit();
+
+    try {
+      const ctx = await this.unlock();
+      const stream = await withTimeout(streamPromise, 25000, "mic-timeout");
+      const track = stream.getAudioTracks()[0];
+      if (!track || track.readyState === "ended") {
+        stream.getTracks().forEach((t) => t.stop());
+        this.fail("mic-missing", "No microphone found. Open a track or play a pulse.");
+        return;
+      }
+      try {
+        await track.applyConstraints(MIC_TRACK_CONSTRAINTS);
+      } catch {
+        /* device rejected extras — still usable */
+      }
+
+      this.disconnectSources();
+      this.micStream = stream;
+      this.micSource = ctx.createMediaStreamSource(stream);
+      if (!this.analyser) {
+        stream.getTracks().forEach((t) => t.stop());
+        this.fail("generic", "Couldn't start the microphone. Try a track instead.");
+        return;
+      }
+      if (!this.micGain) {
+        this.micGain = ctx.createGain();
+        this.micGain.gain.value = 3.4;
+        this.micGain.connect(this.analyser);
+      } else {
+        this.micGain.gain.setTargetAtTime(3.4, ctx.currentTime, 0.02);
+      }
+      this.setMutedOutput(true);
+      this.micSource.connect(this.micGain);
+
+      track.addEventListener("ended", () => {
+        if (this.source === "mic") this.stop();
+      });
+
+      this.source = "mic";
+      this.fileName = null;
+      this.pending = false;
+      this.error = null;
+      this.errorCode = null;
+      this.emit();
+    } catch (err) {
+      void streamPromise
+        .then((s) => s.getTracks().forEach((t) => t.stop()))
+        .catch(() => undefined);
+      const name = err instanceof DOMException ? err.name : "";
+      const message = err instanceof Error ? err.message : "";
+      if (message === "mic-timeout") {
+        this.fail(
+          "mic-timeout",
+          "The microphone prompt didn't finish. If you don't see a permission dialog, open Aether in a new tab.",
+        );
+      } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+        this.fail(
+          isEmbedded() ? "mic-embed" : "mic-missing",
+          isEmbedded()
+            ? "Microphone isn't available in this preview. Open Aether in a new tab to allow it, or play a track."
+            : "No microphone found. Open a track or play a pulse.",
+        );
+      } else if (
+        name === "NotAllowedError" ||
+        name === "PermissionDeniedError" ||
+        name === "SecurityError"
+      ) {
+        this.fail(
+          isEmbedded() ? "mic-embed" : "mic-denied",
+          isEmbedded()
+            ? "Microphone is blocked in this preview. Open Aether in a new tab to allow it, or play a track."
+            : "Microphone permission was denied. Allow it in the browser, then try again.",
+        );
+      } else {
+        this.fail(
+          "generic",
+          "Couldn't start the microphone. Open a track or play a pulse instead.",
+        );
+      }
+    }
+  }
+
 
   private stopDemo() {
     this.demoCleanup?.();
@@ -214,6 +371,7 @@ export class AudioEngine {
       el.addEventListener("play", () => this.emit());
       el.addEventListener("error", () => {
         this.error = "Could not play this file. Try another track.";
+        this.errorCode = "generic";
         this.emit();
       });
       this.audioEl = el;
@@ -221,59 +379,12 @@ export class AudioEngine {
     return this.audioEl;
   }
 
-  async startMic(): Promise<void> {
-    this.error = null;
-    this.pending = true;
-    this.emit();
-    const ctx = await this.unlock();
-    this.disconnectSources();
-    this.setMutedOutput(true);
-
-    if (!navigator.mediaDevices?.getUserMedia) {
-      this.pending = false;
-      this.source = "idle";
-      this.error =
-        "This browser can't open the microphone. Open a track or play a pulse instead.";
-      this.emit();
-      return;
-    }
-
-    try {
-      const stream = await withTimeout(
-        navigator.mediaDevices.getUserMedia({ audio: true }),
-        8000,
-        "mic-timeout",
-      );
-      this.micStream = stream;
-      this.micSource = ctx.createMediaStreamSource(stream);
-      this.tap(this.micSource, false);
-      this.source = "mic";
-      this.fileName = null;
-      this.pending = false;
-      this.emit();
-    } catch (err) {
-      this.pending = false;
-      this.source = "idle";
-      const name = err instanceof DOMException ? err.name : "";
-      const message = err instanceof Error ? err.message : "";
-      if (name === "NotFoundError") {
-        this.error = "No microphone found. Open a track or play a pulse.";
-      } else if (name === "NotAllowedError" || message === "mic-timeout") {
-        this.error =
-          "Microphone isn't available here (permission or preview). Open a track or play a pulse.";
-      } else {
-        this.error =
-          "Couldn't start the microphone. Open a track or play a pulse instead.";
-      }
-      this.emit();
-    }
-  }
-
   async loadFile(
     file: File,
     opts: { loop?: boolean; label?: string; asDemo?: boolean } = {},
   ): Promise<void> {
     this.error = null;
+    this.errorCode = null;
     this.pending = true;
     this.emit();
     const ctx = await this.unlock();
@@ -293,6 +404,7 @@ export class AudioEngine {
       await el.play();
     } catch {
       this.error = "Press play to start the track.";
+      this.errorCode = "generic";
     }
     this.pending = false;
     this.emit();
@@ -300,6 +412,7 @@ export class AudioEngine {
 
   async startDemo(): Promise<void> {
     this.error = null;
+    this.errorCode = null;
     this.pending = true;
     this.emit();
     try {
@@ -430,27 +543,47 @@ export class AudioEngine {
     this.emit();
   }
 
+  readPitch(minHz: number, maxHz: number): { hz: number; clarity: number } {
+    if (!this.analyser || !this.ctx) return { hz: 0, clarity: 0 };
+    if (this.timeFloat.length !== this.analyser.fftSize) {
+      this.timeFloat = new Float32Array(this.analyser.fftSize);
+    }
+    this.analyser.getFloatTimeDomainData(this.timeFloat);
+    return detectF0(this.timeFloat, this.ctx.sampleRate, minHz, maxHz);
+  }
+
   sample(
     bars: Float32Array,
     waveform: Float32Array,
     sensitivity: number,
   ): EngineSnapshot {
-    const empty: EngineSnapshot = { bass: 0, mid: 0, treble: 0, rms: 0 };
+    const empty: EngineSnapshot = {
+      bass: 0,
+      mid: 0,
+      treble: 0,
+      rms: 0,
+      peakHz: 0,
+      peakNote: "—",
+      cents: 0,
+      sampleRate: this.ctx?.sampleRate ?? DEFAULT_RATE,
+    };
     if (!this.analyser) return empty;
 
     this.analyser.getByteFrequencyData(asFreqBuffer(this.freqBytes));
     this.analyser.getByteTimeDomainData(asFreqBuffer(this.timeBytes));
 
     const bins = this.freqBytes;
-    const usable = Math.floor(bins.length * 0.72);
+    const sampleRate = this.ctx?.sampleRate ?? DEFAULT_RATE;
+    const fftSize = this.analyser.fftSize;
+    const usable = Math.floor(bins.length * USABLE_FRAC);
     const count = Math.min(BAR_COUNT, bars.length);
     const sens = sensitivity;
 
     for (let i = 0; i < count; i++) {
       const t0 = i / count;
       const t1 = (i + 1) / count;
-      const i0 = Math.floor(Math.pow(t0, 1.7) * usable);
-      const i1 = Math.max(i0 + 1, Math.floor(Math.pow(t1, 1.7) * usable));
+      const i0 = Math.floor(Math.pow(t0, BAR_POW) * usable);
+      const i1 = Math.max(i0 + 1, Math.floor(Math.pow(t1, BAR_POW) * usable));
       let sum = 0;
       for (let k = i0; k < i1; k++) sum += bins[k] ?? 0;
       const avg = sum / (i1 - i0) / 255;
@@ -478,7 +611,33 @@ export class AudioEngine {
     mid = Math.min(1, (mid / (midEnd - bassEnd) / 255) * sens);
     treble = Math.min(1, (treble / (usable - midEnd) / 255) * sens);
 
-    return { bass, mid, treble, rms };
+    let peakBin = 1;
+    let peakVal = 0;
+    for (let i = 1; i < usable; i++) {
+      const v = bins[i] ?? 0;
+      if (v > peakVal) {
+        peakVal = v;
+        peakBin = i;
+      }
+    }
+    const prev = bins[peakBin - 1] ?? 0;
+    const next = bins[peakBin + 1] ?? 0;
+    const denom = prev - 2 * peakVal + next;
+    const delta = denom === 0 ? 0 : (prev - next) / (2 * denom);
+    const binHz = sampleRate / fftSize;
+    const peakHz = peakVal < 18 ? 0 : Math.max(0, (peakBin + delta) * binHz);
+    const note = hzToNote(peakHz);
+
+    return {
+      bass,
+      mid,
+      treble,
+      rms,
+      peakHz,
+      peakNote: note.name,
+      cents: note.cents,
+      sampleRate,
+    };
   }
 
   idleSpectrum(bars: Float32Array, waveform: Float32Array, time: number) {
@@ -502,6 +661,8 @@ export class AudioEngine {
     this.source = "idle";
     this.fileName = null;
     this.pending = false;
+    this.error = null;
+    this.errorCode = null;
     this.emit();
   }
 }

@@ -1,5 +1,12 @@
 import type { RGB, VizMode, VizTheme } from "./types";
 import { BAR_COUNT } from "./types";
+import {
+  DEFAULT_RATE,
+  formatCents,
+  formatHz,
+  markersForWidth,
+  tForHz,
+} from "./spectrum";
 
 export type DrawFrame = {
   ctx: CanvasRenderingContext2D;
@@ -14,6 +21,10 @@ export type DrawFrame = {
   mid: number;
   treble: number;
   rms: number;
+  peakHz: number;
+  peakNote: string;
+  cents: number;
+  sampleRate: number;
   theme: VizTheme;
   mode: VizMode;
   active: boolean;
@@ -45,7 +56,6 @@ function vis(v: number) {
 function lerp(a: number, b: number, t: number) {
   return a + (b - a) * t;
 }
-
 
 export function seedIdle(): void {
   bursts.length = 0;
@@ -130,17 +140,36 @@ export function drawVisualizer(frame: DrawFrame) {
   vignette.addColorStop(1, "rgba(7,7,8,0.55)");
   ctx.fillStyle = vignette;
   ctx.fillRect(0, 0, w, h);
+
+  drawFreqGuide(frame);
+}
+
+function linearAxis(w: number) {
+  const margin = w * 0.08;
+  return { margin, usable: w - margin * 2 };
 }
 
 function drawBars(frame: DrawFrame) {
-  const { ctx, width: w, height: h, bars, peaks, theme, bass } = frame;
+  const { ctx, width: w, height: h, bars, peaks, theme, bass, peakHz, sampleRate } =
+    frame;
   const n = Math.min(BAR_COUNT, bars.length);
-  const margin = w * 0.08;
-  const usable = w - margin * 2;
-  const gap = Math.max(1.5, usable / n * 0.22);
+  const { margin, usable } = linearAxis(w);
+  const gap = Math.max(1.5, (usable / n) * 0.22);
   const bw = Math.max(2, usable / n - gap);
   const floor = h * 0.62;
   const maxH = h * 0.42;
+
+  if (peakHz > 0) {
+    const px = margin + tForHz(peakHz, sampleRate) * usable;
+    ctx.strokeStyle = rgba(theme.core, 0.22);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 5]);
+    ctx.beginPath();
+    ctx.moveTo(px, floor - maxH);
+    ctx.lineTo(px, floor + 4);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
 
   for (let i = 0; i < n; i++) {
     const t = i / (n - 1);
@@ -235,11 +264,23 @@ function drawHalo(frame: DrawFrame) {
 }
 
 function drawWave(frame: DrawFrame) {
-  const { ctx, width: w, height: h, bars, waveform, theme, bass } = frame;
+  const { ctx, width: w, height: h, bars, waveform, theme, bass, peakHz, sampleRate } =
+    frame;
   const midY = h * 0.52;
   const n = Math.min(BAR_COUNT, bars.length);
-  const left = w * 0.06;
-  const usable = w * 0.88;
+  const { margin: left, usable } = linearAxis(w);
+
+  if (peakHz > 0) {
+    const px = left + tForHz(peakHz, sampleRate) * usable;
+    ctx.strokeStyle = rgba(theme.core, 0.22);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 5]);
+    ctx.beginPath();
+    ctx.moveTo(px, midY - h * 0.36);
+    ctx.lineTo(px, midY + h * 0.22);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
 
   ctx.beginPath();
   ctx.moveTo(left, midY);
@@ -313,6 +354,132 @@ function drawOrbit(frame: DrawFrame) {
   ctx.arc(cx, cy, min * 0.045 * (1 + bass * 0.5), 0, Math.PI * 2);
   ctx.fillStyle = rgba(theme.core, 0.7);
   ctx.fill();
+}
+
+function drawFreqGuide(frame: DrawFrame) {
+  const { ctx, width: w, height: h, mode, theme, sampleRate, peakHz, peakNote, cents, active } =
+    frame;
+  const rate = sampleRate || DEFAULT_RATE;
+  const marks = markersForWidth(w);
+
+  ctx.save();
+  ctx.font = "500 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.textBaseline = "top";
+
+  if (mode === "bars" || mode === "wave") {
+    const { margin, usable } = linearAxis(w);
+    const y = mode === "bars" ? h * 0.62 + 8 : h * 0.74;
+    ctx.strokeStyle = rgba(theme.to, 0.14);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(margin, y);
+    ctx.lineTo(margin + usable, y);
+    ctx.stroke();
+
+    for (const hz of marks) {
+      const x = margin + tForHz(hz, rate) * usable;
+      ctx.fillStyle = rgba(theme.core, 0.28);
+      ctx.fillRect(x, y - 5, 1, 5);
+      ctx.fillStyle = rgba(theme.to, hz === 1000 ? 0.62 : 0.42);
+      ctx.textAlign = "center";
+      ctx.fillText(formatHz(hz), x, y + 4);
+    }
+
+    ctx.fillStyle = rgba(theme.to, 0.28);
+    ctx.textAlign = "left";
+    ctx.fillText("Hz", margin + usable + 6, y + 4);
+  } else {
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const min = Math.min(w, h);
+    const rTick = min * 0.455;
+    ctx.strokeStyle = rgba(theme.to, 0.1);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rTick, 0, Math.PI * 2);
+    ctx.stroke();
+
+    for (const hz of marks) {
+      const t = tForHz(hz, rate);
+      if (t < 0.035 || t > 0.9) continue;
+      const a = t * Math.PI * 2 - Math.PI / 2;
+      if (Math.sin(a) > 0.62) continue;
+      const x0 = cx + Math.cos(a) * (rTick - 5);
+      const y0 = cy + Math.sin(a) * (rTick - 5);
+      const x1 = cx + Math.cos(a) * (rTick + 4);
+      const y1 = cy + Math.sin(a) * (rTick + 4);
+      const lx = cx + Math.cos(a) * (rTick + 16);
+      const ly = cy + Math.sin(a) * (rTick + 16);
+      if (ly < 18 || ly > h - 92) continue;
+      ctx.strokeStyle = rgba(theme.core, 0.28);
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+
+      ctx.fillStyle = rgba(theme.to, hz === 1000 ? 0.62 : 0.42);
+      ctx.textAlign = Math.cos(a) > 0.25 ? "left" : Math.cos(a) < -0.25 ? "right" : "center";
+      ctx.textBaseline = Math.sin(a) > 0.2 ? "top" : Math.sin(a) < -0.2 ? "bottom" : "middle";
+      ctx.fillText(formatHz(hz), lx, ly);
+    }
+  }
+
+  drawReadout(frame);
+  ctx.restore();
+}
+
+function drawReadout(frame: DrawFrame) {
+  if (!frame.active) return;
+  const { ctx, width: w, theme, bass, mid, treble, peakHz, peakNote, cents, rms } =
+    frame;
+  const pad = Math.max(16, w * 0.018);
+  const x = pad;
+  const y = pad;
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.font = "500 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+
+  const hzLabel = peakHz > 0 ? `${formatHz(peakHz)} Hz` : "— Hz";
+  ctx.fillStyle = rgba(theme.core, 0.82);
+  ctx.fillText(hzLabel, x, y);
+
+  ctx.font = "500 10px Outfit, ui-sans-serif, sans-serif";
+  ctx.fillStyle = rgba(theme.to, 0.5);
+  ctx.fillText(
+    peakNote !== "—" ? `${peakNote}  ${formatCents(cents)}` : "listening",
+    x,
+    y + 16,
+  );
+
+  const meterY = y + 36;
+  const meterW = Math.min(92, w * 0.22);
+  const rows: { label: string; value: number }[] = [
+    { label: "BASS", value: bass },
+    { label: "MID", value: mid },
+    { label: "HIGH", value: treble },
+  ];
+  ctx.font = "500 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]!;
+    const ry = meterY + i * 14;
+    ctx.fillStyle = rgba(theme.to, 0.38);
+    ctx.fillText(row.label, x, ry);
+    const bx = x + 36;
+    const by = ry + 3;
+    ctx.fillStyle = rgba(theme.from, 0.12);
+    ctx.fillRect(bx, by, meterW, 4);
+    const fill = Math.max(0.04, Math.min(1, vis(row.value)));
+    ctx.fillStyle = rgba(theme.core, 0.45 + fill * 0.4);
+    ctx.fillRect(bx, by, meterW * fill, 4);
+  }
+
+  if (w >= 520) {
+    ctx.font = "500 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.fillStyle = rgba(theme.to, 0.32);
+    ctx.textAlign = "right";
+    ctx.fillText(`RMS ${rms.toFixed(2)}`, w - pad, y);
+  }
 }
 
 function roundRect(

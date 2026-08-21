@@ -2,7 +2,7 @@
 
 Realtime music visualizer for the microphone, an uploaded track, or a built-in pulse.
 
-Visualizzatore musicale in tempo reale: microfono, file audio, o un pulse interno. Quattro scene, cinque palette, controlli che spariscono da soli.
+Visualizzatore musicale in tempo reale: microfono, file audio, o un pulse interno. Quattro scene, cinque palette, lettura del registro vocale, finestra flottante.
 
 ![Aether halo visualizer](docs/preview.png)
 
@@ -12,11 +12,18 @@ Drop a track, tap **Play a pulse**, or open the mic. The canvas listens through 
 
 - **Pulse** — a built-in loop so you can see it move without a file
 - **Open track** — MP3, WAV, M4A, OGG, FLAC, plus drag-and-drop
-- **Microphone** — live input (needs browser permission)
+- **Microphone** — live input (needs browser permission; if the prompt never appears, open Aether in a new tab)
+- **Frequency HUD** — Hz scale, peak note, bass / mid / treble meters
+- **Voice register** — with the mic, pick Man or Woman; Aether estimates **Basso / Baritono / Tenore** or **Contralto / Mezzosoprano / Soprano**
+- **Floating window** — drag and resize, or pop out to a separate window
 - **Four modes** — Rise, Halo, Tide, Orbit
 - **Five themes** — Porcelain, Glacier, Ember, Moss, Dusk
 - **Sensitivity & volume** — live sliders
 - **Fullscreen** — chrome hides while you listen
+
+![Voice register](docs/voice.png)
+
+![Floating window](docs/float.png)
 
 ## Keyboard
 
@@ -24,6 +31,7 @@ Drop a track, tap **Play a pulse**, or open the mic. The canvas listens through 
 | --- | --- |
 | `Space` | Play / pause |
 | `F` | Fullscreen |
+| `W` | Floating window |
 | `1`–`4` | Rise, Halo, Tide, Orbit |
 | `T` | Next color theme |
 | `↑` / `↓` | Sensitivity |

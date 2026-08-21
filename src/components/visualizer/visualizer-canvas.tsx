@@ -3,6 +3,7 @@ import { BAR_COUNT } from "@/lib/visualizer/types";
 import { themeById } from "@/lib/visualizer/themes";
 import { audioEngine } from "@/lib/visualizer/audio-engine";
 import { drawVisualizer, seedIdle } from "@/lib/visualizer/renderer";
+import { DEFAULT_RATE } from "@/lib/visualizer/spectrum";
 import { useVizStore } from "@/lib/visualizer/store";
 
 export function VisualizerCanvas() {
@@ -63,13 +64,21 @@ export function VisualizerCanvas() {
       let mid = 0.08;
       let treble = 0.05;
       let rms = 0.08;
+      let peakHz = 0;
+      let peakNote = "—";
+      let cents = 0;
+      let sampleRate = DEFAULT_RATE;
       if (active) {
         const snap = audioEngine.sample(bars, waveform, sensRef.current);
         bass = snap.bass;
         mid = snap.mid;
         treble = snap.treble;
         rms = snap.rms;
-        if (rms < 0.02 && bass < 0.05) {
+        peakHz = snap.peakHz;
+        peakNote = snap.peakNote;
+        cents = snap.cents;
+        sampleRate = snap.sampleRate;
+        if (sourceRef.current !== "mic" && rms < 0.02 && bass < 0.05) {
           const idleBars = new Float32Array(BAR_COUNT);
           const idleWave = new Float32Array(waveform.length);
           audioEngine.idleSpectrum(idleBars, idleWave, time);
@@ -107,6 +116,10 @@ export function VisualizerCanvas() {
         mid,
         treble,
         rms,
+        peakHz,
+        peakNote,
+        cents,
+        sampleRate,
         theme: themeById(themeRef.current),
         mode: modeRef.current,
         active,
@@ -114,6 +127,7 @@ export function VisualizerCanvas() {
       canvas.dataset.active = active ? "1" : "0";
       canvas.dataset.rms = rms.toFixed(3);
       canvas.dataset.bass = bass.toFixed(3);
+      canvas.dataset.peakHz = peakHz.toFixed(1);
       raf = requestAnimationFrame(loop);
     };
 

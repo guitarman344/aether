@@ -1,6 +1,7 @@
 import { useRef, type ReactNode } from "react";
 import {
   Activity,
+  AppWindow,
   AudioLines,
   AudioWaveform,
   CircleDot,
@@ -54,11 +55,13 @@ export function ControlDock() {
   const themeId = useVizStore((s) => s.themeId);
   const sensitivity = useVizStore((s) => s.sensitivity);
   const fullscreen = useVizStore((s) => s.fullscreen);
+  const floating = useVizStore((s) => s.floating);
   const visible = useVizStore((s) => s.chromeVisible);
   const setMode = useVizStore((s) => s.setMode);
   const setThemeId = useVizStore((s) => s.setThemeId);
   const setSensitivity = useVizStore((s) => s.setSensitivity);
   const setVolume = useVizStore((s) => s.setVolume);
+  const setFloating = useVizStore((s) => s.setFloating);
 
   if (source === "idle") return null;
 
@@ -74,11 +77,11 @@ export function ControlDock() {
     >
       {fileName ? (
         <p className="mb-2 max-w-[min(36rem,100%)] truncate text-center text-xs font-medium tracking-wide text-muted">
-          {source === "mic" ? "Listening — make some noise" : fileName}
+          {source === "mic" ? "Listening — speak or make a sound" : fileName}
         </p>
       ) : source === "mic" ? (
         <p className="mb-2 text-center text-xs font-medium tracking-wide text-muted">
-          Listening
+          Listening — speak or make a sound
         </p>
       ) : null}
 
@@ -255,6 +258,19 @@ export function ControlDock() {
               />
             </div>
           ) : null}
+
+          <Tip label={floating ? "Fill screen" : "Floating window"}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={floating ? "Fill screen" : "Open floating window"}
+              aria-pressed={floating}
+              className={cn(floating && "bg-fg/10 text-accent")}
+              onClick={() => setFloating(!floating)}
+            >
+              <AppWindow />
+            </Button>
+          </Tip>
 
           <Tip label={fullscreen ? "Exit fullscreen" : "Fullscreen"}>
             <Button
