@@ -2,7 +2,7 @@
 
 Realtime music visualizer for the microphone, an uploaded track, or a built-in pulse.
 
-Visualizzatore musicale in tempo reale: microfono, file audio, o un pulse interno. Quattro scene, cinque palette, lettura del registro vocale, finestra flottante.
+Visualizzatore musicale in tempo reale: microfono, file audio, o un pulse interno. Quattro scene, cinque palette, test del registro vocale, finestra flottante.
 
 ![Aether halo visualizer](docs/preview.png)
 
@@ -14,7 +14,7 @@ Drop a track, tap **Play a pulse**, or open the mic. The canvas listens through 
 - **Open track** — MP3, WAV, M4A, OGG, FLAC, plus drag-and-drop
 - **Microphone** — live input (needs browser permission; if the prompt never appears, open Aether in a new tab)
 - **Frequency HUD** — Hz scale, peak note, bass / mid / treble meters
-- **Voice register** — with the mic, pick Man or Woman; Aether estimates **Basso / Baritono / Tenore** or **Contralto / Mezzosoprano / Soprano**
+- **Voice test** — centered three-step exam (speak, lowest note, highest note) with a pause between each. Pick Man or Woman. The result is the **range you cover** (Basso / Baritono / Tenore, or Contralto / Mezzosoprano / Soprano), not a single winner
 - **Floating window** — drag and resize, or pop out to a separate window
 - **Four modes** — Rise, Halo, Tide, Orbit
 - **Five themes** — Porcelain, Glacier, Ember, Moss, Dusk
@@ -24,6 +24,14 @@ Drop a track, tap **Play a pulse**, or open the mic. The canvas listens through 
 ![Voice register](docs/voice.png)
 
 ![Floating window](docs/float.png)
+
+## Voice test
+
+1. **Speak** — talk in a natural voice
+2. **Lowest note** — hold the lowest pitch you can keep steady
+3. **Highest note** — hold the highest comfortable pitch (no strain)
+
+Each step stops on its own so the next one is not contaminated. The readout shows how much of each typical range your low-to-high span covers, plus where speaking sits.
 
 ## Keyboard
 

@@ -58,7 +58,8 @@ export function VisualizerApp() {
       window.clearTimeout(hideTimer.current);
       const { source: src, playing } = useVizStore.getState();
       if (src === "idle") return;
-      if (!playing && src !== "mic") return;
+      if (src === "mic") return;
+      if (!playing) return;
       hideTimer.current = window.setTimeout(() => {
         setChromeVisible(false);
       }, 2200);

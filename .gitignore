@@ -11,6 +11,5 @@ dist/
 !.env.example
 .project_id
 .github_repo
-
 screenshots/
 public/__grok/

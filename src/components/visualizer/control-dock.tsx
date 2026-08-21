@@ -71,7 +71,7 @@ export function ControlDock() {
   return (
     <div
       className={cn(
-        "pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] transition-[opacity,transform] duration-[var(--motion-fast)] ease-[var(--ease-smooth-out)]",
+        "pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] transition-[opacity,transform] duration-[var(--motion-fast)] ease-[var(--ease-smooth-out)]",
         visible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-3",
       )}
     >
